@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"smartfood/internal/config"
-	"smartfood/internal/model"
-	"smartfood/internal/payment"
+	"freshco/internal/config"
+	"freshco/internal/model"
+	"freshco/internal/payment"
 )
 
 type PaymentService struct {

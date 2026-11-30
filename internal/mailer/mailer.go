@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"smartfood/internal/config"
+	"freshco/internal/config"
 )
 
 type Message struct {

@@ -4,7 +4,7 @@ import (
 	"database/sql"
 	"strings"
 
-	"smartfood/internal/model"
+	"freshco/internal/model"
 )
 
 // sensorChannels: channel yang tampil di tabel Riwayat (peltier dan fan bukan sensor).

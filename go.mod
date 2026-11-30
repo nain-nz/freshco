@@ -1,4 +1,4 @@
-module smartfood
+module freshco
 
 go 1.26.0
 

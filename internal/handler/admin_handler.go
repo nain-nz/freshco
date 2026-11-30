@@ -7,9 +7,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"smartfood/internal/model"
-	"smartfood/internal/payment"
-	"smartfood/internal/service"
+	"freshco/internal/model"
+	"freshco/internal/payment"
+	"freshco/internal/service"
 )
 
 type AdminHandler struct {

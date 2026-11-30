@@ -4,7 +4,7 @@ import (
 	"database/sql"
 	"strings"
 
-	"smartfood/internal/model"
+	"freshco/internal/model"
 )
 
 type AlertService struct{ db *sql.DB }

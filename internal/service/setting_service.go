@@ -5,7 +5,7 @@ import (
 	"log"
 	"strconv"
 
-	"smartfood/internal/model"
+	"freshco/internal/model"
 )
 
 // CoolingPublisher dipenuhi oleh mqttsub.Subscriber (kirim pengaturan ke Device 2).

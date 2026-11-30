@@ -8,8 +8,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"smartfood/internal/model"
-	"smartfood/internal/service"
+	"freshco/internal/model"
+	"freshco/internal/service"
 )
 
 type ReadingHandler struct{ svc *service.ReadingService }

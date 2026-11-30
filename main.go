@@ -14,12 +14,12 @@ import (
 
 	"github.com/joho/godotenv"
 
-	"smartfood/internal/config"
-	"smartfood/internal/database"
-	"smartfood/internal/mailer"
-	"smartfood/internal/mqttsub"
-	"smartfood/internal/payment"
-	"smartfood/internal/service"
+	"freshco/internal/config"
+	"freshco/internal/database"
+	"freshco/internal/mailer"
+	"freshco/internal/mqttsub"
+	"freshco/internal/payment"
+	"freshco/internal/service"
 )
 
 func usage() {

@@ -37,7 +37,7 @@ func Load() Config {
 		DBPort:       get("DB_PORT", "3306"),
 		DBUser:       get("DB_USER", "root"),
 		DBPassword:   get("DB_PASSWORD", ""),
-		DBName:       get("DB_NAME", "smartfood"),
+		DBName:       get("DB_NAME", "freshco"),
 		MQTTHost:     get("MQTT_HOST", "127.0.0.1"),
 		MQTTPort:     get("MQTT_PORT", "1883"),
 		MQTTUser:     get("MQTT_USER", ""),

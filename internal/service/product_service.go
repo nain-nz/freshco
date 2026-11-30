@@ -8,8 +8,8 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 
-	"smartfood/internal/config"
-	"smartfood/internal/model"
+	"freshco/internal/config"
+	"freshco/internal/model"
 )
 
 type ProductService struct {

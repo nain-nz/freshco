@@ -8,7 +8,7 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 
-	"smartfood/internal/config"
+	"freshco/internal/config"
 )
 
 //go:embed migrations/*.sql

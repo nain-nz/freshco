@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"smartfood/internal/model"
+	"freshco/internal/model"
 )
 
 const (
