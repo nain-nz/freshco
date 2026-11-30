@@ -8,7 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"smartfood/internal/service"
+	"freshco/internal/service"
 )
 
 // fail mengubah error service menjadi respons HTTP yang sesuai.

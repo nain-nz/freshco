@@ -7,9 +7,9 @@ import (
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 
-	"smartfood/internal/handler"
-	"smartfood/internal/middleware"
-	"smartfood/internal/service"
+	"freshco/internal/handler"
+	"freshco/internal/middleware"
+	"freshco/internal/service"
 )
 
 type deps struct {

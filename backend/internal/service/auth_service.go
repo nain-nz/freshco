@@ -13,7 +13,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 
-	"smartfood/internal/model"
+	"freshco/internal/model"
 )
 
 const tokenTTL = 10 * 365 * 24 * time.Hour

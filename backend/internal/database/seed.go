@@ -6,7 +6,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
-	"smartfood/internal/config"
+	"freshco/internal/config"
 )
 
 type device struct {

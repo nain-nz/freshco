@@ -14,13 +14,13 @@ import (
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 
-	"smartfood/internal/config"
+	"freshco/internal/config"
 )
 
-// Topic per produk: smartfood/{serial}/<kelompok>/<nama>. Backend subscribe dengan
+// Topic per produk: freshco/{serial}/<kelompok>/<nama>. Backend subscribe dengan
 // wildcard "+" pada posisi serial, lalu mengambil serial dari topic.
 const (
-	topicRoot = "smartfood"
+	topicRoot = "freshco"
 
 	kindSuhu    = "sensor/suhu"
 	kindGas     = "sensor/gas"
@@ -80,7 +80,7 @@ func New(cfg config.Config, db *sql.DB) (*Subscriber, error) {
 
 	opts := mqtt.NewClientOptions().
 		AddBroker("tcp://" + net.JoinHostPort(cfg.MQTTHost, cfg.MQTTPort)).
-		SetClientID("smartfood-backend").
+		SetClientID("freshco-backend").
 		SetAutoReconnect(true).
 		SetConnectRetry(true).
 		SetConnectRetryInterval(3 * time.Second).
@@ -198,7 +198,7 @@ func (s *Subscriber) state(pid int) *productState {
 	return st
 }
 
-// route memecah topic "smartfood/{serial}/{kelompok}/{nama}" lalu meneruskan ke handler.
+// route memecah topic "freshco/{serial}/{kelompok}/{nama}" lalu meneruskan ke handler.
 func (s *Subscriber) route(_ mqtt.Client, msg mqtt.Message) {
 	parts := strings.SplitN(msg.Topic(), "/", 3)
 	if len(parts) != 3 || parts[0] != topicRoot {

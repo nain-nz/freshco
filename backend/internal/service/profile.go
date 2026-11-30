@@ -6,7 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"smartfood/internal/model"
+	"freshco/internal/model"
 )
 
 // stripPhone membuang spasi dan tanda baca umum dari nomor HP.

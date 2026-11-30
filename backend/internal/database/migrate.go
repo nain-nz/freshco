@@ -10,7 +10,7 @@ import (
 	migmysql "github.com/golang-migrate/migrate/v4/database/mysql"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 
-	"smartfood/internal/config"
+	"freshco/internal/config"
 )
 
 func newMigrate(cfg config.Config) (*migrate.Migrate, error) {

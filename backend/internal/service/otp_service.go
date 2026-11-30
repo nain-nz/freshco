@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"smartfood/internal/mailer"
-	"smartfood/internal/model"
+	"freshco/internal/mailer"
+	"freshco/internal/model"
 )
 
 const (

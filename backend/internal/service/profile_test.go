@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"smartfood/internal/model"
+	"freshco/internal/model"
 )
 
 func strp(s string) *string { return &s }

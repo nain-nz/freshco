@@ -3,7 +3,7 @@ package service
 import (
 	"strings"
 
-	"smartfood/internal/model"
+	"freshco/internal/model"
 )
 
 // Kolom user dengan alias u (sama urutannya dengan userColumns).

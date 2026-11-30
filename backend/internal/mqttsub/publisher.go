@@ -7,7 +7,7 @@ import (
 	"log"
 	"time"
 
-	"smartfood/internal/model"
+	"freshco/internal/model"
 )
 
 func (s *Subscriber) publish(topic string, retained bool, payload any) error {

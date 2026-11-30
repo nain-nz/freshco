@@ -5,7 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"smartfood/internal/service"
+	"freshco/internal/service"
 )
 
 type SettingHandler struct{ svc *service.SettingService }

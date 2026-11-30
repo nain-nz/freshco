@@ -22,12 +22,12 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
-	"smartfood/internal/config"
-	"smartfood/internal/database"
-	"smartfood/internal/mailer"
-	"smartfood/internal/model"
-	"smartfood/internal/payment"
-	"smartfood/internal/service"
+	"freshco/internal/config"
+	"freshco/internal/database"
+	"freshco/internal/mailer"
+	"freshco/internal/model"
+	"freshco/internal/payment"
+	"freshco/internal/service"
 )
 
 type fakePub struct{ serials []string }
