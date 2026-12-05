@@ -1,5 +1,6 @@
--- Multi-produk: tiap box punya ID (serial), dimiliki owner, bisa punya anggota.
--- Pembayaran: order + jadwal tagihan (DP lalu cicilan). Sensor suhu jadi 4 titik.
+-- Multi-produk: tiap box punya ID (serial) dan satu pemilik (products.owner_id).
+-- Pembayaran: order + tagihan (produk dibayar sekali lunas, lalu langganan bulanan).
+-- Sensor suhu jadi 4 titik.
 
 ALTER TABLE users
     ADD COLUMN role ENUM('user', 'admin') NOT NULL DEFAULT 'user' AFTER password;
@@ -9,40 +10,18 @@ CREATE TABLE products (
     serial     VARCHAR(20) NOT NULL UNIQUE,   -- ID publik, dipakai di topic MQTT
     claim_hash CHAR(64)    NOT NULL UNIQUE,   -- hash kode klaim (kode asli tidak disimpan)
     status     ENUM('available', 'pending_payment', 'active', 'suspended') NOT NULL DEFAULT 'available',
+    owner_id   INT         NULL,              -- pemilik (user yang mengklaim); NULL = belum diklaim
     claimed_at DATETIME    NULL,
-    created_at DATETIME    NOT NULL
-);
-
-CREATE TABLE product_members (
-    product_id INT NOT NULL,
-    user_id    INT NOT NULL,
-    role       ENUM('owner', 'member') NOT NULL,
-    joined_at  DATETIME NOT NULL,
-    PRIMARY KEY (product_id, user_id),
-    INDEX idx_members_user (user_id),
-    CONSTRAINT fk_members_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
-    CONSTRAINT fk_members_user    FOREIGN KEY (user_id)    REFERENCES users(id)    ON DELETE CASCADE
-);
-
-CREATE TABLE product_invites (
-    id         INT AUTO_INCREMENT PRIMARY KEY,
-    product_id INT      NOT NULL,
-    code_hash  CHAR(64) NOT NULL UNIQUE,
-    expires_at DATETIME NOT NULL,
-    used_by    INT      NULL,
-    created_at DATETIME NOT NULL,
-    INDEX idx_invites_product (product_id),
-    CONSTRAINT fk_invites_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
-    CONSTRAINT fk_invites_user    FOREIGN KEY (used_by)    REFERENCES users(id)    ON DELETE SET NULL
+    created_at DATETIME    NOT NULL,
+    INDEX idx_products_owner (owner_id),
+    CONSTRAINT fk_products_owner FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE SET NULL
 );
 
 CREATE TABLE orders (
     id         INT AUTO_INCREMENT PRIMARY KEY,
     product_id INT              NOT NULL UNIQUE,
     user_id    INT              NOT NULL,
-    total      INT UNSIGNED     NOT NULL,
-    dp         INT UNSIGNED     NOT NULL,
-    tenor      TINYINT UNSIGNED NOT NULL,      -- 1 = bayar langsung; 2/4/6 = jumlah cicilan
+    total      INT UNSIGNED     NOT NULL,       -- harga produk, dibayar sekali lunas
     created_at DATETIME         NOT NULL,
     CONSTRAINT fk_orders_product FOREIGN KEY (product_id) REFERENCES products(id),
     CONSTRAINT fk_orders_user    FOREIGN KEY (user_id)    REFERENCES users(id)
@@ -51,7 +30,7 @@ CREATE TABLE orders (
 CREATE TABLE payments (
     id                INT AUTO_INCREMENT PRIMARY KEY,
     order_id          INT              NOT NULL,
-    seq               TINYINT UNSIGNED NOT NULL,   -- 0 = DP, 1..n = cicilan / pelunasan
+    seq               TINYINT UNSIGNED NOT NULL,   -- 0 = pembayaran produk, 1..n = langganan bulanan
     amount            INT UNSIGNED     NOT NULL,
     due_date          DATE             NOT NULL,
     method            ENUM('midtrans', 'cash') NULL,

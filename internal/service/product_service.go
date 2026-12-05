@@ -29,7 +29,7 @@ func isDuplicate(err error) bool {
 
 // ======================= admin =======================
 
-// Create membuat produk baru: serial + kode klaim + 11 pengaturan bawaan.
+// Create membuat produk baru: serial + kode klaim + pengaturan bawaan.
 // Kode klaim hanya dikembalikan di sini (di database hanya hash-nya).
 func (s *ProductService) Create() (*model.Product, string, error) {
 	for try := 0; try < 5; try++ {
@@ -213,16 +213,15 @@ func (s *ProductService) AdminGet(id int) (*model.AdminProduct, error) {
 
 // ======================= kepemilikan =======================
 
-// Membership mengecek apakah user adalah pemilik produk, dan mengembalikan status produk.
-// Role selalu "owner" (dipertahankan agar cocok dengan middleware.ProductMember).
-// ErrForbidden kalau user bukan pemilik produk itu.
-func (s *ProductService) Membership(userID, pid int) (role, status string, err error) {
-	err = s.db.QueryRow(
-		"SELECT status FROM products WHERE id = ? AND owner_id = ?", pid, userID).Scan(&status)
+// OwnerStatus mengembalikan status produk kalau user adalah pemilik produk itu.
+// ErrForbidden kalau user bukan pemilik.
+func (s *ProductService) OwnerStatus(userID, pid int) (string, error) {
+	var status string
+	err := s.db.QueryRow("SELECT status FROM products WHERE id = ? AND owner_id = ?", pid, userID).Scan(&status)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", ErrForbidden
+		return "", ErrForbidden
 	}
-	return model.RoleOwner, status, err
+	return status, err
 }
 
 // MyProduct = produk user (nil kalau belum punya). Dipakai /api/me.
@@ -237,7 +236,6 @@ func (s *ProductService) MyProduct(userID int) (*model.MyProduct, error) {
 	if err != nil {
 		return nil, err
 	}
-	mp.Role = model.RoleOwner
 	return &mp, nil
 }
 
@@ -283,7 +281,7 @@ func (s *ProductService) Claim(userID int, code string) (*model.MyProduct, error
 	}
 	now := time.Now()
 	if _, err := tx.Exec(
-		"UPDATE products SET owner_id = ?, status = 'pending_payment', claimed_at = ? WHERE id = ?",
+		"UPDATE products SET status = 'pending_payment', owner_id = ?, claimed_at = ? WHERE id = ?",
 		userID, now, pid); err != nil {
 		return nil, err
 	}

@@ -74,13 +74,12 @@ func newRouter(d deps) *gin.Engine {
 	a.POST("/payments/:id/confirm-cash", adminH.ConfirmCash)
 
 	// per produk: user harus pemilik produk itu
-	pr := p.Group("/products/:pid", middleware.ProductMember(d.Product.Membership))
+	pr := p.Group("/products/:pid", middleware.ProductOwner(d.Product.OwnerStatus))
 
-	// tagihan: khusus pemilik produk
-	own := pr.Group("", middleware.OwnerOnly())
-	own.GET("/billing", prodH.Billing)              // tagihan; dibuat otomatis untuk produk yang baru diklaim
-	own.POST("/payments/:payid/pay", prodH.Pay)     // minta QRIS untuk satu tagihan
-	own.POST("/payments/:payid/check", prodH.Check) // cek status pembayaran
+	// tagihan
+	pr.GET("/billing", prodH.Billing)              // tagihan; dibuat otomatis untuk produk yang baru diklaim
+	pr.POST("/payments/:payid/pay", prodH.Pay)     // minta QRIS untuk satu tagihan
+	pr.POST("/payments/:payid/check", prodH.Check) // cek status pembayaran
 
 	act := pr.Group("", middleware.ProductActive())
 	act.GET("/latest", readH.Latest)                    // nilai semua channel

@@ -13,7 +13,7 @@ type User struct {
 	// lagi (seminggu sejak perubahan terakhir). null = boleh diubah.
 	BirthDateLockedUntil *time.Time `json:"birth_date_locked_until"`
 	Password      string    `json:"-"`          // hash bcrypt, tidak pernah dikirim ke client
-	Role          string    `json:"role"`       // "user" atau "admin" (role owner/member ada di product_members)
+	Role          string    `json:"role"`       // "user" atau "admin"
 	EmailVerified bool      `json:"email_verified"`
 	TokenVersion  int       `json:"-"` // dinaikkan saat password diganti, mencabut token lama
 	CreatedAt     time.Time `json:"created_at"`
@@ -26,12 +26,11 @@ type Profile struct {
 	Address   string
 }
 
-// UserProduct = satu produk milik/diikuti user, dipakai di detail user (admin).
+// UserProduct = satu produk milik user, dipakai di detail user (admin).
 type UserProduct struct {
 	ID     int    `json:"id"`
 	Serial string `json:"serial"`
 	Status string `json:"status"`
-	Role   string `json:"role"` // owner | member
 }
 
 // AdminUser = baris di tabel pengguna admin.

@@ -10,9 +10,6 @@ const (
 	StatusSuspended      = "suspended"
 )
 
-// Role di produk: hanya pemilik.
-const RoleOwner = "owner"
-
 // Status tagihan.
 const (
 	PayPending = "pending"
@@ -34,7 +31,6 @@ type MyProduct struct {
 	ID     int    `json:"id"`
 	Serial string `json:"serial"`
 	Status string `json:"status"`
-	Role   string `json:"role"` // selalu owner
 }
 
 type Order struct {

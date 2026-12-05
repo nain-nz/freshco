@@ -20,8 +20,6 @@ UPDATE channels SET name = 'suhu_tengah' WHERE id = 2;
 
 DROP TABLE IF EXISTS payments;
 DROP TABLE IF EXISTS orders;
-DROP TABLE IF EXISTS product_invites;
-DROP TABLE IF EXISTS product_members;
 DROP TABLE IF EXISTS products;
 
 ALTER TABLE users DROP COLUMN role;

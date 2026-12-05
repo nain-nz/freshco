@@ -44,16 +44,16 @@ func AdminRequired() gin.HandlerFunc {
 	}
 }
 
-// ProductMember memastikan user adalah anggota produk :pid. Menyimpan
-// product_id, member_role (owner|member), dan product_status di context.
-func ProductMember(membership func(userID, pid int) (string, string, error)) gin.HandlerFunc {
+// ProductOwner memastikan user adalah pemilik produk :pid. Menyimpan product_id dan
+// product_status di context.
+func ProductOwner(ownerStatus func(userID, pid int) (string, error)) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		pid, err := strconv.Atoi(c.Param("pid"))
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "id produk tidak valid"})
 			return
 		}
-		role, status, err := membership(c.GetInt("user_id"), pid)
+		status, err := ownerStatus(c.GetInt("user_id"), pid)
 		if errors.Is(err, service.ErrForbidden) {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": service.ErrForbidden.Error()})
 			return
@@ -63,19 +63,7 @@ func ProductMember(membership func(userID, pid int) (string, string, error)) gin
 			return
 		}
 		c.Set("product_id", pid)
-		c.Set("member_role", role)
 		c.Set("product_status", status)
-		c.Next()
-	}
-}
-
-// OwnerOnly: hanya owner produk.
-func OwnerOnly() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if c.GetString("member_role") != model.RoleOwner {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "khusus owner produk"})
-			return
-		}
 		c.Next()
 	}
 }

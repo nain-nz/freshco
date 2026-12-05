@@ -11,7 +11,7 @@ const adminUserColumns = "u.id, u.username, u.email, u.phone, DATE_FORMAT(u.birt
 	"u.password, u.role, u.email_verified_at, u.token_version, u.created_at, u.birth_date_changed_at"
 
 const adminUserSelect = "SELECT " + adminUserColumns + ", " +
-	"(SELECT COUNT(*) FROM product_members pm WHERE pm.user_id = u.id) FROM users u " +
+	"(SELECT COUNT(*) FROM products pr WHERE pr.owner_id = u.id) FROM users u " +
 	"WHERE u.role = 'user' AND u.email_verified_at IS NOT NULL"
 
 // AdminUsers: daftar pengguna (bukan admin, email terverifikasi). q mencari username, email, atau nomor HP.
@@ -42,7 +42,7 @@ func (s *AuthService) AdminUsers(q string) ([]model.AdminUser, error) {
 	return out, rows.Err()
 }
 
-// AdminUserDetail: satu pengguna beserta produk yang dimiliki / diikutinya.
+// AdminUserDetail: satu pengguna beserta produk yang dimilikinya.
 func (s *AuthService) AdminUserDetail(id int) (*model.AdminUserDetail, error) {
 	var n int
 	u, err := scanUser(s.db.QueryRow(adminUserSelect+" AND u.id = ?", id), &n)
@@ -50,9 +50,7 @@ func (s *AuthService) AdminUserDetail(id int) (*model.AdminUserDetail, error) {
 		return nil, err
 	}
 	rows, err := s.db.Query(
-		"SELECT p.id, p.serial, p.status, pm.role FROM product_members pm "+
-			"JOIN products p ON p.id = pm.product_id WHERE pm.user_id = ? "+
-			"ORDER BY pm.role = 'owner' DESC, pm.joined_at", id)
+		"SELECT id, serial, status FROM products WHERE owner_id = ? ORDER BY claimed_at", id)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +58,7 @@ func (s *AuthService) AdminUserDetail(id int) (*model.AdminUserDetail, error) {
 	d := &model.AdminUserDetail{AdminUser: model.AdminUser{User: *u, ProductCount: n}, Products: []model.UserProduct{}}
 	for rows.Next() {
 		var p model.UserProduct
-		if err := rows.Scan(&p.ID, &p.Serial, &p.Status, &p.Role); err != nil {
+		if err := rows.Scan(&p.ID, &p.Serial, &p.Status); err != nil {
 			return nil, err
 		}
 		d.Products = append(d.Products, p)

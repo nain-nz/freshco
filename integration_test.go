@@ -155,7 +155,7 @@ func TestFlow(t *testing.T) {
 	}
 	st, body = e.call("POST", "/api/products/claim", a, map[string]string{"code": strings.ToLower(strings.ReplaceAll(claim, "-", " "))})
 	e.want(200, st, body, "klaim (huruf kecil, spasi) harus tetap benar")
-	if f(body["product"], "role") != "owner" || f(body["product"], "status") != "pending_payment" {
+	if f(body["product"], "status") != "pending_payment" {
 		t.Fatalf("hasil klaim: %v", body)
 	}
 	st, body = e.call("POST", "/api/products/claim", c, map[string]string{"code": claim})
