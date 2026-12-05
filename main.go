@@ -112,7 +112,7 @@ func serve(cfg config.Config) {
 		log.Println("[payment] MIDTRANS_SERVER_KEY kosong: QRIS mati, cash tetap jalan")
 	}
 
-	// cek cicilan telat: sekali di awal lalu tiap jam
+	// cek tagihan telat: sekali di awal lalu tiap jam
 	jobCtx, stopJobs := context.WithCancel(context.Background())
 	defer stopJobs()
 	go pay.RunOverdueJob(jobCtx)

@@ -152,12 +152,10 @@ func (s *ProductService) Delete(id int) error {
 const adminSelect = `
 SELECT p.id, p.serial, p.status, p.claimed_at, p.created_at,
        u.id, u.username, u.email,
-       (SELECT COUNT(*) FROM product_members m WHERE m.product_id = p.id),
        COALESCE((SELECT COUNT(*) FROM payments y WHERE y.order_id = o.id AND y.status = 'paid'), 0),
        COALESCE((SELECT COUNT(*) FROM payments y WHERE y.order_id = o.id), 0)
 FROM products p
-LEFT JOIN product_members pm ON pm.product_id = p.id AND pm.role = 'owner'
-LEFT JOIN users u ON u.id = pm.user_id
+LEFT JOIN users u ON u.id = p.owner_id
 LEFT JOIN orders o ON o.product_id = p.id `
 
 func (s *ProductService) adminQuery(where string, args ...any) ([]model.AdminProduct, error) {
@@ -174,7 +172,7 @@ func (s *ProductService) adminQuery(where string, args ...any) ([]model.AdminPro
 		var oid sql.NullInt64
 		var oname, omail sql.NullString
 		if err := rows.Scan(&a.ID, &a.Serial, &a.Status, &claimed, &a.CreatedAt,
-			&oid, &oname, &omail, &a.MemberCount, &a.PaidCount, &a.PaymentCount); err != nil {
+			&oid, &oname, &omail, &a.PaidCount, &a.PaymentCount); err != nil {
 			return nil, err
 		}
 		if claimed.Valid {
@@ -213,35 +211,33 @@ func (s *ProductService) AdminGet(id int) (*model.AdminProduct, error) {
 	return &list[0], nil
 }
 
-// ======================= keanggotaan =======================
+// ======================= kepemilikan =======================
 
-// Membership mengembalikan role user di produk dan status produk.
-// ErrForbidden kalau user bukan anggota produk itu.
+// Membership mengecek apakah user adalah pemilik produk, dan mengembalikan status produk.
+// Role selalu "owner" (dipertahankan agar cocok dengan middleware.ProductMember).
+// ErrForbidden kalau user bukan pemilik produk itu.
 func (s *ProductService) Membership(userID, pid int) (role, status string, err error) {
 	err = s.db.QueryRow(
-		"SELECT pm.role, p.status FROM product_members pm JOIN products p ON p.id = pm.product_id "+
-			"WHERE pm.user_id = ? AND pm.product_id = ?", userID, pid).Scan(&role, &status)
+		"SELECT status FROM products WHERE id = ? AND owner_id = ?", pid, userID).Scan(&status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", ErrForbidden
 	}
-	return role, status, err
+	return model.RoleOwner, status, err
 }
 
 // MyProduct = produk user (nil kalau belum punya). Dipakai /api/me.
 func (s *ProductService) MyProduct(userID int) (*model.MyProduct, error) {
 	var mp model.MyProduct
 	err := s.db.QueryRow(
-		"SELECT p.id, p.serial, p.status, pm.role, "+
-			"EXISTS(SELECT 1 FROM orders o WHERE o.product_id = p.id) "+
-			"FROM product_members pm JOIN products p ON p.id = pm.product_id "+
-			"WHERE pm.user_id = ? ORDER BY pm.joined_at LIMIT 1", userID).
-		Scan(&mp.ID, &mp.Serial, &mp.Status, &mp.Role, &mp.HasOrder)
+		"SELECT id, serial, status FROM products WHERE owner_id = ? ORDER BY claimed_at LIMIT 1", userID).
+		Scan(&mp.ID, &mp.Serial, &mp.Status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	mp.Role = model.RoleOwner
 	return &mp, nil
 }
 
@@ -249,7 +245,7 @@ func (s *ProductService) hasProduct(q interface {
 	QueryRow(string, ...any) *sql.Row
 }, userID int) (bool, error) {
 	var n int
-	err := q.QueryRow("SELECT COUNT(*) FROM product_members WHERE user_id = ?", userID).Scan(&n)
+	err := q.QueryRow("SELECT COUNT(*) FROM products WHERE owner_id = ?", userID).Scan(&n)
 	return n > 0, err
 }
 
@@ -287,141 +283,12 @@ func (s *ProductService) Claim(userID int, code string) (*model.MyProduct, error
 	}
 	now := time.Now()
 	if _, err := tx.Exec(
-		"INSERT INTO product_members (product_id, user_id, role, joined_at) VALUES (?, ?, 'owner', ?)",
-		pid, userID, now); err != nil {
-		return nil, err
-	}
-	if _, err := tx.Exec(
-		"UPDATE products SET status = 'pending_payment', claimed_at = ? WHERE id = ?", now, pid); err != nil {
+		"UPDATE products SET owner_id = ?, status = 'pending_payment', claimed_at = ? WHERE id = ?",
+		userID, now, pid); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return s.MyProduct(userID)
-}
-
-// ======================= kelompok =======================
-
-// CreateInvite membuat kode undangan baru. Hanya satu kode aktif per produk:
-// kode lama yang belum dipakai dihapus. Kode asli hanya dikembalikan di sini.
-func (s *ProductService) CreateInvite(pid int) (string, time.Time, error) {
-	raw, err := randomCode(inviteCodeLen)
-	if err != nil {
-		return "", time.Time{}, err
-	}
-	now := time.Now()
-	exp := now.Add(time.Duration(s.cfg.InviteTTLHours) * time.Hour)
-
-	tx, err := s.db.Begin()
-	if err != nil {
-		return "", time.Time{}, err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec("DELETE FROM product_invites WHERE product_id = ? AND used_by IS NULL", pid); err != nil {
-		return "", time.Time{}, err
-	}
-	if _, err := tx.Exec(
-		"INSERT INTO product_invites (product_id, code_hash, expires_at, created_at) VALUES (?, ?, ?, ?)",
-		pid, hashCode(raw), exp, now); err != nil {
-		return "", time.Time{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return "", time.Time{}, err
-	}
-	return formatCode(raw), exp, nil
-}
-
-// ActiveInviteExpiry = kapan kode undangan aktif habis (nil kalau tidak ada).
-// Kodenya sendiri tidak bisa ditampilkan lagi (hanya hash yang disimpan).
-func (s *ProductService) ActiveInviteExpiry(pid int) (*time.Time, error) {
-	var exp time.Time
-	err := s.db.QueryRow(
-		"SELECT expires_at FROM product_invites WHERE product_id = ? AND used_by IS NULL AND expires_at > ? "+
-			"ORDER BY id DESC LIMIT 1", pid, time.Now()).Scan(&exp)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &exp, nil
-}
-
-// Join: user memasukkan kode undangan dan menjadi member.
-func (s *ProductService) Join(userID int, code string) (*model.MyProduct, error) {
-	if !s.limiter.Allow(userID) {
-		return nil, ErrTooMany
-	}
-	norm := normalizeCode(code)
-	if len(norm) != inviteCodeLen {
-		return nil, ErrCodeInvalid
-	}
-	if has, err := s.hasProduct(s.db, userID); err != nil {
-		return nil, err
-	} else if has {
-		return nil, ErrHasProduct
-	}
-
-	tx, err := s.db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-
-	var inviteID, pid int
-	err = tx.QueryRow(
-		"SELECT id, product_id FROM product_invites WHERE code_hash = ? AND used_by IS NULL AND expires_at > ? FOR UPDATE",
-		hashCode(norm), time.Now()).Scan(&inviteID, &pid)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrCodeInvalid
-	}
-	if err != nil {
-		return nil, err
-	}
-	if _, err := tx.Exec(
-		"INSERT INTO product_members (product_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)",
-		pid, userID, time.Now()); err != nil {
-		return nil, err
-	}
-	if _, err := tx.Exec("UPDATE product_invites SET used_by = ? WHERE id = ?", userID, inviteID); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return s.MyProduct(userID)
-}
-
-func (s *ProductService) Members(pid int) ([]model.Member, error) {
-	rows, err := s.db.Query(
-		"SELECT u.id, u.username, u.email, pm.role, pm.joined_at "+
-			"FROM product_members pm JOIN users u ON u.id = pm.user_id "+
-			"WHERE pm.product_id = ? ORDER BY pm.role = 'owner' DESC, pm.joined_at", pid)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []model.Member{}
-	for rows.Next() {
-		var m model.Member
-		if err := rows.Scan(&m.UserID, &m.Username, &m.Email, &m.Role, &m.JoinedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
-}
-
-// RemoveMember: owner mengeluarkan member (owner sendiri tidak bisa dikeluarkan).
-func (s *ProductService) RemoveMember(pid, userID int) error {
-	res, err := s.db.Exec(
-		"DELETE FROM product_members WHERE product_id = ? AND user_id = ? AND role = 'member'", pid, userID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
 }

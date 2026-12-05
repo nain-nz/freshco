@@ -2,8 +2,9 @@
 
 package main
 
-// Tes alur lengkap lewat HTTP: admin membuat produk, klaim, pilih bayar, konfirmasi cash,
-// undangan, pemisahan data antar produk, suspend karena telat, webhook Midtrans.
+// Tes alur lengkap lewat HTTP: admin membuat produk, klaim, tagihan tunggal Rp500.000 (tanpa
+// DP/cicilan), konfirmasi cash, pemisahan data antar produk, langganan telat -> suspend,
+// webhook Midtrans.
 // Butuh database kosong yang sudah di-migrate + seed (DB_* dari environment):
 //   go test -tags integration -run TestFlow -v .
 
@@ -92,6 +93,9 @@ func f(v any, k string) any { return v.(map[string]any)[k] }
 func TestFlow(t *testing.T) {
 	cfg := config.Load()
 	cfg.MidtransServerKey = "test-server-key"
+	cfg.ProductPrice = 500000
+	cfg.SubscriptionFee = 15000
+	cfg.OverdueDays = 7
 	db, err := database.Open(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +104,7 @@ func TestFlow(t *testing.T) {
 
 	mail, _ := mailer.New(cfg)
 	secret := []byte(cfg.JWTSecret)
-	otp := service.NewOTPService(db, mail, secret, "Test", "")
+	otp := service.NewOTPService(db, mail, secret, "Test")
 	auth := service.NewAuthService(db, otp, secret)
 	products := service.NewProductService(db, cfg)
 	pay := service.NewPaymentService(db, cfg, payment.NewMidtrans(cfg.MidtransServerKey, true))
@@ -159,98 +163,71 @@ func TestFlow(t *testing.T) {
 
 	P := fmt.Sprintf("/api/products/%d", pid)
 
-	// ---- terkunci sebelum DP lunas ----
+	// ---- terkunci sebelum pembayaran lunas ----
 	st, body = e.call("GET", P+"/latest", a, nil)
-	e.want(403, st, body, "data terkunci sebelum DP lunas")
+	e.want(403, st, body, "data terkunci sebelum lunas")
 	if body["code"] != "product_locked" {
 		t.Fatalf("code=%v", body["code"])
 	}
 	st, body = e.call("GET", P+"/settings", a, nil)
 	e.want(403, st, body, "settings terkunci")
 
-	// ---- pilih pembayaran ----
+	// ---- tagihan: dibuat otomatis, satu pembayaran penuh ----
 	st, body = e.call("GET", P+"/billing", a, nil)
 	e.want(200, st, body, "billing")
-	if body["order"] != nil || int(body["price"].(float64)) != 500000 || int(body["dp"].(float64)) != 100000 {
+	if body["order"] == nil || int(body["price"].(float64)) != 500000 {
 		t.Fatalf("billing awal: %v", body)
 	}
-	st, body = e.call("POST", P+"/order", a, map[string]int{"tenor": 3})
-	e.want(400, st, body, "tenor 3 tidak valid")
-	st, body = e.call("POST", P+"/order", a, map[string]int{"tenor": 2})
-	e.want(201, st, body, "order tenor 2")
-	pays := body["payments"].([]any)
-	var ids []int
-	for i, w := range []int{100000, 200000, 200000} {
-		if int(f(pays[i], "amount").(float64)) != w || int(f(pays[i], "seq").(float64)) != i {
-			t.Fatalf("tagihan %d: %v", i, pays[i])
-		}
-		ids = append(ids, int(f(pays[i], "id").(float64)))
+	if _, ada := body["dp"]; ada {
+		t.Fatalf("billing tidak boleh lagi memuat dp: %v", body)
 	}
-	st, body = e.call("POST", P+"/order", a, map[string]int{"tenor": 4})
-	e.want(400, st, body, "pilihan hanya sekali")
+	pays := body["payments"].([]any)
+	if len(pays) != 1 || int(f(pays[0], "amount").(float64)) != 500000 || int(f(pays[0], "seq").(float64)) != 0 {
+		t.Fatalf("harus satu tagihan Rp500.000: %v", pays)
+	}
+	payFirst := int(f(pays[0], "id").(float64))
+	st, body = e.call("GET", P+"/billing", a, nil)
+	e.want(200, st, body, "billing dibuka lagi")
+	if len(body["payments"].([]any)) != 1 {
+		t.Fatalf("buka billing berulang tidak boleh menambah tagihan: %v", body["payments"])
+	}
+	st, body = e.call("POST", P+"/order", a, map[string]int{"tenor": 2})
+	e.want(404, st, body, "pilihan cicilan sudah dihapus")
 
-	// ---- cash: admin konfirmasi DP, produk aktif ----
-	st, body = e.call("POST", fmt.Sprintf("/api/admin/payments/%d/confirm-cash", ids[0]), a, nil)
+	// bukan pemilik produk: tidak punya akses sama sekali
+	st, body = e.call("GET", P+"/billing", b, nil)
+	e.want(403, st, body, "non-pemilik tidak boleh melihat tagihan")
+	st, body = e.call("GET", P+"/latest", b, nil)
+	e.want(403, st, body, "non-pemilik tidak boleh membaca data")
+	st, body = e.call("POST", "/api/products/join", b, map[string]string{"code": "ZZZZ-ZZZZ"})
+	e.want(404, st, body, "fitur gabung kelompok sudah dihapus")
+	st, body = e.call("GET", P+"/members", a, nil)
+	e.want(404, st, body, "daftar anggota sudah dihapus")
+
+	// ---- cash: admin konfirmasi, produk aktif ----
+	st, body = e.call("POST", fmt.Sprintf("/api/admin/payments/%d/confirm-cash", payFirst), a, nil)
 	e.want(403, st, body, "owner tidak boleh konfirmasi cash")
-	st, body = e.call("POST", fmt.Sprintf("/api/admin/payments/%d/confirm-cash", ids[0]), admin, nil)
-	e.want(200, st, body, "admin konfirmasi DP")
-	st, body = e.call("POST", fmt.Sprintf("/api/admin/payments/%d/confirm-cash", ids[0]), admin, nil)
+	st, body = e.call("POST", fmt.Sprintf("/api/admin/payments/%d/confirm-cash", payFirst), admin, nil)
+	e.want(200, st, body, "admin konfirmasi pembayaran")
+	st, body = e.call("POST", fmt.Sprintf("/api/admin/payments/%d/confirm-cash", payFirst), admin, nil)
 	e.want(200, st, body, "konfirmasi ulang idempoten")
 	st, body = e.call("GET", P+"/latest", a, nil)
-	e.want(200, st, body, "data terbuka setelah DP lunas")
+	e.want(200, st, body, "data terbuka setelah lunas")
 	st, body = e.call("GET", "/api/me", a, nil)
-	if f(body["product"], "status") != "active" || f(body["product"], "has_order") != true {
-		t.Fatalf("me setelah DP: %v", body["product"])
+	if f(body["product"], "status") != "active" {
+		t.Fatalf("me setelah lunas: %v", body["product"])
 	}
 	var method string
 	var confirmedBy sql.NullInt64
-	db.QueryRow("SELECT method, confirmed_by FROM payments WHERE id=?", ids[0]).Scan(&method, &confirmedBy)
+	db.QueryRow("SELECT method, confirmed_by FROM payments WHERE id=?", payFirst).Scan(&method, &confirmedBy)
 	if method != "cash" || !confirmedBy.Valid {
 		t.Fatalf("method=%q confirmed_by=%v", method, confirmedBy)
 	}
-
-	// ---- kelompok ----
-	st, body = e.call("POST", "/api/products/join", b, map[string]string{"code": "ZZZZ-ZZZZ"})
-	e.want(400, st, body, "undangan salah")
-	st, body = e.call("POST", P+"/invite", b, nil)
-	e.want(403, st, body, "member/non-anggota tidak boleh membuat undangan")
-	st, body = e.call("POST", P+"/invite", a, nil)
-	e.want(201, st, body, "owner membuat undangan")
-	old := body["code"].(string)
-	st, body = e.call("POST", P+"/invite", a, nil)
-	e.want(201, st, body, "undangan baru")
-	newCode := body["code"].(string)
-	st, body = e.call("POST", "/api/products/join", c, map[string]string{"code": old})
-	e.want(400, st, body, "kode lama mati setelah dibuat kode baru")
-	st, body = e.call("POST", "/api/products/join", b, map[string]string{"code": newCode})
-	e.want(200, st, body, "b bergabung")
-	if f(body["product"], "role") != "member" {
-		t.Fatalf("role=%v", f(body["product"], "role"))
-	}
-	st, body = e.call("POST", "/api/products/join", c, map[string]string{"code": newCode})
-	e.want(400, st, body, "kode undangan hanya untuk 1 user")
-	st, body = e.call("GET", P+"/invite", a, nil)
-	if body["active"] != false {
-		t.Fatalf("undangan terpakai tidak boleh aktif: %v", body)
-	}
-
-	// member: boleh data & kontrol, tidak boleh tagihan / kelola anggota
-	st, body = e.call("PUT", P+"/settings", b, map[string]any{"target_temp": 6})
-	e.want(200, st, body, "member boleh mengubah pengaturan")
+	st, body = e.call("PUT", P+"/settings", a, map[string]any{"target_temp": 6})
+	e.want(200, st, body, "owner boleh mengubah pengaturan")
 	if len(pub.serials) == 0 || pub.serials[len(pub.serials)-1] != serial {
 		t.Fatalf("pengaturan harus dikirim ke serial %s, dapat %v", serial, pub.serials)
 	}
-	st, body = e.call("GET", P+"/billing", b, nil)
-	e.want(403, st, body, "member tidak boleh melihat tagihan")
-	st, body = e.call("POST", P+"/payments/1/pay", b, nil)
-	e.want(403, st, body, "member tidak boleh membayar")
-	st, body = e.call("GET", P+"/members", b, nil)
-	e.want(200, st, body, "member melihat anggota")
-	if len(body["data"].([]any)) != 2 {
-		t.Fatalf("anggota: %v", body)
-	}
-	st, body = e.call("GET", P+"/members", c, nil)
-	e.want(403, st, body, "non-anggota tidak boleh melihat anggota")
 
 	// ---- satu user satu produk ----
 	st, body = e.call("POST", "/api/admin/products", admin, nil)
@@ -286,53 +263,62 @@ func TestFlow(t *testing.T) {
 	// ---- admin: daftar & detail ----
 	st, body = e.call("GET", "/api/admin/products?q=a"+suffix, admin, nil)
 	e.want(200, st, body, "admin cari")
-	if l := body["data"].([]any); len(l) != 1 || f(l[0], "member_count").(float64) != 2 {
+	if l := body["data"].([]any); len(l) != 1 {
 		t.Fatalf("pencarian admin: %v", body)
 	}
 	st, body = e.call("GET", fmt.Sprintf("/api/admin/products/%d", pid), admin, nil)
 	e.want(200, st, body, "admin detail")
-	if len(body["payments"].([]any)) != 3 || body["owner_username"] != "a"+suffix {
+	if len(body["payments"].([]any)) != 1 || body["owner_username"] != "a"+suffix {
 		t.Fatalf("detail: %v", body)
 	}
 	st, body = e.call("POST", fmt.Sprintf("/api/admin/products/%d/reset-claim", pid), admin, nil)
 	e.want(400, st, body, "reset kode klaim hanya produk belum diklaim")
 
-	// ---- cicilan telat -> suspend -> lunas -> aktif lagi ----
-	db.Exec("UPDATE payments SET due_date = DATE_SUB(CURDATE(), INTERVAL 30 DAY) WHERE id IN (?, ?)", ids[1], ids[2])
+	// ---- langganan telat -> suspend -> lunas -> aktif lagi ----
+	// pembayaran produk dibuat 40 hari lalu: tagihan langganan bulan pertama sudah lewat 10 hari
+	// (> OverdueDays) dan tagihan bulan kedua belum jatuh tempo.
+	db.Exec("UPDATE payments SET due_date = DATE_SUB(CURDATE(), INTERVAL 40 DAY) WHERE id = ?", payFirst)
 	n, err := e.pay.SuspendOverdue()
 	if err != nil || n != 1 {
 		t.Fatalf("SuspendOverdue n=%d err=%v", n, err)
+	}
+	var subIDs []int
+	rows, err := db.Query("SELECT id FROM payments WHERE order_id = (SELECT id FROM orders WHERE product_id = ?) AND seq > 0 ORDER BY seq", pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id int
+		rows.Scan(&id)
+		subIDs = append(subIDs, id)
+	}
+	rows.Close()
+	if len(subIDs) != 2 {
+		t.Fatalf("tagihan langganan: %v, mau 2", subIDs)
 	}
 	st, body = e.call("GET", P+"/latest", a, nil)
 	e.want(403, st, body, "suspended: data terkunci")
 	st, body = e.call("GET", P+"/billing", a, nil)
 	e.want(200, st, body, "suspended: tagihan tetap bisa dibuka owner")
-	e.call("POST", fmt.Sprintf("/api/admin/payments/%d/confirm-cash", ids[1]), admin, nil)
-	st, _ = e.call("GET", P+"/latest", a, nil)
-	if st != 403 {
-		t.Fatalf("masih ada cicilan telat, harus tetap suspended (status %d)", st)
-	}
-	e.call("POST", fmt.Sprintf("/api/admin/payments/%d/confirm-cash", ids[2]), admin, nil)
+	e.call("POST", fmt.Sprintf("/api/admin/payments/%d/confirm-cash", subIDs[0]), admin, nil)
 	st, body = e.call("GET", P+"/latest", a, nil)
-	e.want(200, st, body, "semua telat lunas -> aktif lagi")
+	e.want(200, st, body, "langganan telat lunas -> aktif lagi")
 
 	// ---- webhook Midtrans ----
-	pid3 := ids[0] // tagihan yang sudah lunas: dipakai untuk uji idempoten
-	_ = pid3
-	db.Exec("INSERT INTO orders (product_id, user_id, total, dp, tenor, created_at) VALUES (?, (SELECT id FROM users WHERE username=?), 500000, 100000, 1, NOW())", pid2, "d"+suffix)
+	db.Exec("INSERT INTO orders (product_id, user_id, total, subscription_fee, created_at) VALUES (?, (SELECT id FROM users WHERE username=?), 500000, 0, NOW())", pid2, "d"+suffix)
 	var oid2 int
 	db.QueryRow("SELECT id FROM orders WHERE product_id=?", pid2).Scan(&oid2)
-	res, _ := db.Exec("INSERT INTO payments (order_id, seq, amount, due_date, method, provider_order_id, status, created_at) VALUES (?, 0, 100000, CURDATE(), 'qris', ?, 'pending', NOW())", oid2, "SFBTEST-"+suffix)
+	res, _ := db.Exec("INSERT INTO payments (order_id, seq, amount, due_date, method, provider_order_id, status, created_at) VALUES (?, 0, 500000, CURDATE(), 'qris', ?, 'pending', NOW())", oid2, "SFBTEST-"+suffix)
 	payID, _ := res.LastInsertId()
 	sig := func(order, code, gross string) string {
 		s := sha512.Sum512([]byte(order + code + gross + cfg.MidtransServerKey))
 		return hex.EncodeToString(s[:])
 	}
-	notif := map[string]string{"order_id": "SFBTEST-" + suffix, "status_code": "200", "gross_amount": "100000.00",
+	notif := map[string]string{"order_id": "SFBTEST-" + suffix, "status_code": "200", "gross_amount": "500000.00",
 		"transaction_status": "settlement", "fraud_status": "accept", "signature_key": "salah"}
 	st, body = e.call("POST", "/api/payments/notify", "", notif)
 	e.want(403, st, body, "webhook tanda tangan salah")
-	notif["signature_key"] = sig("SFBTEST-"+suffix, "200", "100000.00")
+	notif["signature_key"] = sig("SFBTEST-"+suffix, "200", "500000.00")
 	st, body = e.call("POST", "/api/payments/notify", "", notif)
 	e.want(200, st, body, "webhook valid")
 	st, body = e.call("POST", "/api/payments/notify", "", notif)
@@ -350,22 +336,10 @@ func TestFlow(t *testing.T) {
 	st, body = e.call("POST", "/api/payments/notify", "", n2)
 	e.want(200, st, body, "order_id tak dikenal")
 
-	// ---- keluar / dikeluarkan ----
-	st, body = e.call("POST", P+"/leave", a, nil)
-	e.want(400, st, body, "owner tidak bisa keluar")
-	st, body = e.call("DELETE", fmt.Sprintf("%s/members/%d", P, 0), a, nil)
-	e.want(404, st, body, "hapus anggota yang tidak ada")
-	var bID int
-	db.QueryRow("SELECT id FROM users WHERE username=?", "b"+suffix).Scan(&bID)
-	st, body = e.call("DELETE", fmt.Sprintf("%s/members/%d", P, bID), a, nil)
-	e.want(200, st, body, "owner mengeluarkan b")
-	st, body = e.call("GET", P+"/latest", b, nil)
-	e.want(403, st, body, "b tidak punya akses lagi")
-
-	// ---- batas percobaan kode ----
+	// ---- batas percobaan kode klaim ----
 	var got429 bool
 	for i := 0; i < 12; i++ {
-		st, _ = e.call("POST", "/api/products/join", c, map[string]string{"code": "AAAA-AAAA"})
+		st, _ = e.call("POST", "/api/products/claim", c, map[string]string{"code": "AAAA-AAAA-AAAA"})
 		if st == 429 {
 			got429 = true
 			break

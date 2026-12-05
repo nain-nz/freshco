@@ -11,10 +11,7 @@ import (
 
 const codeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
-const (
-	claimCodeLen  = 12
-	inviteCodeLen = 8
-)
+const claimCodeLen = 12
 
 func randomCode(n int) (string, error) {
 	b := make([]byte, n)

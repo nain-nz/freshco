@@ -67,12 +67,7 @@ func (h *AdminHandler) Get(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	members, err := h.products.Members(id)
-	if err != nil {
-		fail(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, model.AdminProductDetail{AdminProduct: *p, Members: members, Order: o, Payments: ps})
+	c.JSON(http.StatusOK, model.AdminProductDetail{AdminProduct: *p, Order: o, Payments: ps})
 }
 
 // DELETE /api/admin/products/:id  (hanya produk yang belum diklaim)

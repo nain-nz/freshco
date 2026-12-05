@@ -46,41 +46,6 @@ func (s *PaymentService) shouldAsk(payID int) bool {
 	return true
 }
 
-// Installment = satu baris jadwal tagihan.
-type Installment struct {
-	Seq    int
-	Amount int // total ditagihkan = bagian produk + Fee
-	Fee    int // biaya langganan di dalam Amount (0 untuk DP)
-	Due    time.Time
-}
-
-// BuildSchedule membuat jadwal tagihan: DP, lalu sisa harga dibagi tenor.
-// fee = langganan per bulan. Kalau dicicil (tenor > 1), fee digabung ke tiap cicilan
-// supaya user cukup bayar sekali sebulan (Amount sudah termasuk fee, jadi nominal
-// QRIS/cash langsung benar). Bayar langsung (tenor 1) jatuh tempo hari ini, jadi tanpa
-// fee; langganannya baru ditagih bulan depan lewat ensureSubscription.
-func BuildSchedule(total, dp, tenor, fee int, today time.Time) []Installment {
-	out := []Installment{{Seq: 0, Amount: dp, Due: today}}
-	rest := total - dp
-	per := rest / tenor
-	for k := 1; k <= tenor; k++ {
-		amt := per
-		if k == tenor {
-			amt = rest - per*(tenor-1)
-		}
-		due := today
-		f := 0
-		if tenor > 1 {
-			due = today.AddDate(0, k, 0)
-			f = fee
-		}
-		out = append(out, Installment{Seq: k, Amount: amt + f, Fee: f, Due: due})
-	}
-	return out
-}
-
-func validTenor(t int) bool { return t == 1 || t == 2 || t == 4 || t == 6 }
-
 func today() time.Time {
 	n := time.Now()
 	return time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, time.Local)
@@ -93,52 +58,70 @@ type BillingView struct {
 	Payments      []model.Payment `json:"payments"`
 	ProductStatus string          `json:"product_status"`
 	Price         int             `json:"price"`
-	DP            int             `json:"dp"`
-	// SubscriptionFee: biaya langganan per bulan (sudah termasuk di tiap tagihan cicilan baru).
+	// SubscriptionFee: biaya langganan per bulan, ditagih sendiri setelah pembayaran produk lunas.
 	SubscriptionFee int `json:"subscription_fee"`
 }
 
-// CreateOrder: owner memilih bayar langsung / cicilan; jadwal tagihan dibuat.
-func (s *PaymentService) CreateOrder(userID, pid, tenor int) (*BillingView, error) {
-	if !validTenor(tenor) {
-		return nil, NewValidationError("tenor harus 1 (langsung), 2, 4, atau 6")
-	}
-	total, dp := s.cfg.ProductPrice, s.cfg.DPAmount
-	if dp <= 0 || dp >= total {
-		return nil, errors.New("konfigurasi harga/DP tidak valid")
+// errOrderExists dikembalikan createOrder kalau produk itu sudah punya order.
+var errOrderExists = errors.New("order sudah ada")
+
+// createOrder membuat order dan SATU tagihan seharga produk (seq 0), jatuh tempo hari ini.
+// Tidak ada DP maupun cicilan: pembayaran dilakukan sekali lewat QRIS.
+func (s *PaymentService) createOrder(userID, pid int) error {
+	total := s.cfg.ProductPrice
+	if total <= 0 {
+		return errors.New("konfigurasi harga tidak valid")
 	}
 
 	tx, err := s.db.Begin()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer tx.Rollback()
 
 	now := time.Now()
 	res, err := tx.Exec(
-		"INSERT INTO orders (product_id, user_id, total, dp, tenor, subscription_fee, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		pid, userID, total, dp, tenor, s.cfg.SubscriptionFee, now)
+		"INSERT INTO orders (product_id, user_id, total, subscription_fee, created_at) VALUES (?, ?, ?, ?, ?)",
+		pid, userID, total, s.cfg.SubscriptionFee, now)
 	if isDuplicate(err) {
-		return nil, NewValidationError("cara pembayaran sudah dipilih")
+		return errOrderExists
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	oid, err := res.LastInsertId()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	for _, in := range BuildSchedule(total, dp, tenor, s.cfg.SubscriptionFee, today()) {
-		if _, err := tx.Exec(
-			"INSERT INTO payments (order_id, seq, amount, fee, due_date, status, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)",
-			oid, in.Seq, in.Amount, in.Fee, in.Due, now); err != nil {
-			return nil, err
-		}
+	if _, err := tx.Exec(
+		"INSERT INTO payments (order_id, seq, amount, fee, due_date, status, created_at) VALUES (?, 0, ?, 0, ?, 'pending', ?)",
+		oid, total, today(), now); err != nil {
+		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
+	return tx.Commit()
+}
+
+// EnsureOrder membuat order + tagihan pembayaran produk kalau produk sudah diklaim
+// (pending_payment) tapi belum punya order. Aman dipanggil berulang dan bersamaan.
+func (s *PaymentService) EnsureOrder(userID, pid int) error {
+	var status string
+	if err := s.db.QueryRow("SELECT status FROM products WHERE id = ?", pid).Scan(&status); err != nil {
+		return err
 	}
-	return s.Billing(pid)
+	if status != model.StatusPendingPayment {
+		return nil
+	}
+	var n int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM orders WHERE product_id = ?", pid).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	if err := s.createOrder(userID, pid); err != nil && !errors.Is(err, errOrderExists) {
+		return err
+	}
+	return nil
 }
 
 // Billing = order + tagihan sebuah produk (order null kalau belum dipilih).
@@ -157,7 +140,7 @@ func (s *PaymentService) Billing(pid int) (*BillingView, error) {
 	if err != nil {
 		return nil, err
 	}
-	v := &BillingView{Order: o, Payments: ps, Price: s.cfg.ProductPrice, DP: s.cfg.DPAmount, SubscriptionFee: s.cfg.SubscriptionFee}
+	v := &BillingView{Order: o, Payments: ps, Price: s.cfg.ProductPrice, SubscriptionFee: s.cfg.SubscriptionFee}
 	if o != nil {
 		v.SubscriptionFee = o.SubscriptionFee
 	}
@@ -170,8 +153,8 @@ func (s *PaymentService) Billing(pid int) (*BillingView, error) {
 func (s *PaymentService) OrderWithPayments(pid int) (*model.Order, []model.Payment, error) {
 	var o model.Order
 	err := s.db.QueryRow(
-		"SELECT id, product_id, user_id, total, dp, tenor, subscription_fee, created_at FROM orders WHERE product_id = ?", pid).
-		Scan(&o.ID, &o.ProductID, &o.UserID, &o.Total, &o.DP, &o.Tenor, &o.SubscriptionFee, &o.CreatedAt)
+		"SELECT id, product_id, user_id, total, subscription_fee, created_at FROM orders WHERE product_id = ?", pid).
+		Scan(&o.ID, &o.ProductID, &o.UserID, &o.Total, &o.SubscriptionFee, &o.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, []model.Payment{}, nil
 	}
@@ -215,12 +198,10 @@ func dateOnly(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.Local)
 }
 
-// ensureSubscription membuat tagihan langganan yang berdiri sendiri (tanpa cicilan produk),
-// yaitu untuk bulan-bulan setelah cicilan habis (atau mulai bulan pertama kalau bayar langsung).
-// Bulan yang masih ada cicilannya tidak diurus di sini: fee-nya sudah digabung ke tagihan
-// cicilan oleh BuildSchedule. Tiap panggilan membuat tagihan sampai ada satu yang jatuh
-// tempo di masa depan, jadi aman dipanggil berulang (idempoten) dan dari mana saja.
-// Langganan baru berjalan setelah DP lunas.
+// ensureSubscription membuat tagihan langganan bulanan yang berdiri sendiri, mulai satu bulan
+// setelah pembayaran produk (seq 0) dibuat. Tiap panggilan membuat tagihan sampai ada satu yang
+// jatuh tempo di masa depan, jadi aman dipanggil berulang (idempoten) dan dari mana saja.
+// Langganan baru berjalan setelah pembayaran produk lunas.
 func (s *PaymentService) ensureSubscription(orderID int) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -236,15 +217,15 @@ func (s *PaymentService) ensureSubscription(orderID int) error {
 		return nil // order lama / tanpa langganan
 	}
 	var start time.Time
-	var dpStatus string
+	var firstStatus string
 	if err := tx.QueryRow("SELECT due_date, status FROM payments WHERE order_id = ? AND seq = 0", orderID).
-		Scan(&start, &dpStatus); err != nil {
+		Scan(&start, &firstStatus); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		return err
 	}
-	if dpStatus != model.PayPaid {
+	if firstStatus != model.PayPaid {
 		return nil
 	}
 	start = dateOnly(start)
@@ -475,7 +456,7 @@ func (s *PaymentService) ConfirmCash(adminID, payID int) error {
 	return s.markPaid(payID, "cash", &adminID)
 }
 
-// markPaid menandai tagihan lunas (idempoten). DP lunas mengaktifkan produk;
+// markPaid menandai tagihan lunas (idempoten). Pembayaran produk (seq 0) lunas mengaktifkan produk;
 // tagihan lunas juga membuka produk yang ter-suspend kalau tidak ada lagi yang telat.
 func (s *PaymentService) markPaid(payID int, method string, adminID *int) error {
 	tx, err := s.db.Begin()
@@ -523,7 +504,7 @@ func (s *PaymentService) markPaid(payID int, method string, adminID *int) error 
 	return tx.Commit()
 }
 
-// cicilan telat
+// tagihan telat
 
 func (s *PaymentService) overdueCutoff() time.Time {
 	return today().AddDate(0, 0, -s.cfg.OverdueDays)
@@ -567,9 +548,9 @@ func (s *PaymentService) SuspendOverdue() (int64, error) {
 func (s *PaymentService) RunOverdueJob(ctx context.Context) {
 	run := func() {
 		if n, err := s.SuspendOverdue(); err != nil {
-			log.Printf("[payment] cek cicilan telat gagal: %v", err)
+			log.Printf("[payment] cek tagihan telat gagal: %v", err)
 		} else if n > 0 {
-			log.Printf("[payment] %d produk di-suspend karena cicilan telat", n)
+			log.Printf("[payment] %d produk di-suspend karena tagihan telat", n)
 		}
 	}
 	run()

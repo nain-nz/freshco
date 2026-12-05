@@ -19,11 +19,9 @@ type Config struct {
 	AdminUsername, AdminEmail, AdminPassword string
 
 	// harga produk dan pembayaran (rupiah)
-	ProductPrice    int // harga total
-	DPAmount        int // pembayaran awal
-	SubscriptionFee int // biaya langganan per bulan, ditambahkan ke tiap tagihan cicilan
-	OverdueDays     int // produk di-suspend kalau cicilan telat lebih dari ini
-	InviteTTLHours  int // masa berlaku kode undangan
+	ProductPrice    int // harga produk, dibayar sekali lunas lewat QRIS
+	SubscriptionFee int // biaya langganan per bulan, ditagih sendiri setelah produk lunas
+	OverdueDays     int // produk di-suspend kalau tagihan telat lebih dari ini
 
 	// Penyedia QRIS (Midtrans Core API, sandbox). Kosong = QRIS mati, cash tetap jalan.
 	MidtransServerKey string
@@ -57,10 +55,8 @@ func Load() Config {
 		AdminPassword: get("ADMIN_PASSWORD", ""),
 
 		ProductPrice:    getInt("PRODUCT_PRICE", 500000),
-		DPAmount:        getInt("DP_AMOUNT", 100000),
 		SubscriptionFee: getInt("SUBSCRIPTION_FEE", 15000),
 		OverdueDays:     getInt("OVERDUE_DAYS", 7),
-		InviteTTLHours:  getInt("INVITE_TTL_HOURS", 24),
 
 		MidtransServerKey: get("MIDTRANS_SERVER_KEY", ""),
 		MidtransSandbox:   get("MIDTRANS_SANDBOX", "true") != "false",

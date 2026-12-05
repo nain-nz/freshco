@@ -55,12 +55,11 @@ func newRouter(d deps) *gin.Engine {
 	p := api.Group("", middleware.AuthRequired(d.Auth.Authenticate))
 	p.GET("/me", authH.Me)
 	p.PUT("/me", authH.UpdateProfile)
-	p.PUT("/me/details", authH.UpdateDetails) // nomor HP, tanggal lahir, alamat
+	p.PUT("/me/details", authH.UpdateDetails)     // nomor HP, tanggal lahir, alamat
 	p.PUT("/me/profile", authH.UpdateFullProfile) // username + data diri sekaligus
 	p.PUT("/password", authH.ChangePassword)
 	p.GET("/channels", readH.Channels)
 	p.POST("/products/claim", prodH.Claim)
-	p.POST("/products/join", prodH.Join)
 
 	// admin
 	a := p.Group("/admin", middleware.AdminRequired())
@@ -74,20 +73,14 @@ func newRouter(d deps) *gin.Engine {
 	a.POST("/products/:id/status", adminH.SetStatus)       // ubah status produk (suspend / aktifkan)
 	a.POST("/payments/:id/confirm-cash", adminH.ConfirmCash)
 
-	//  per produk: user harus anggota produk itu
+	// per produk: user harus pemilik produk itu
 	pr := p.Group("/products/:pid", middleware.ProductMember(d.Product.Membership))
-	pr.GET("/members", prodH.Members) // daftar anggota produk (owner dan member)
-	pr.POST("/leave", prodH.Leave)    // keluar dari kelompok produk
 
-	// khusus owner
+	// tagihan: khusus pemilik produk
 	own := pr.Group("", middleware.OwnerOnly())
-	own.GET("/billing", prodH.Billing)
-	own.POST("/order", prodH.CreateOrder)           // pilih cara bayar (tenor 2/4/6)
+	own.GET("/billing", prodH.Billing)              // tagihan; dibuat otomatis untuk produk yang baru diklaim
 	own.POST("/payments/:payid/pay", prodH.Pay)     // minta QRIS untuk satu tagihan
 	own.POST("/payments/:payid/check", prodH.Check) // cek status pembayaran
-	own.GET("/invite", prodH.ActiveInvite)          // lihat kode undangan
-	own.POST("/invite", prodH.CreateInvite)         // buat kode undangan baru
-	own.DELETE("/members/:uid", prodH.RemoveMember) // keluarkan anggota dari kelompok
 
 	act := pr.Group("", middleware.ProductActive())
 	act.GET("/latest", readH.Latest)                    // nilai semua channel
