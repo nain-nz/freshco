@@ -13,7 +13,7 @@ var changeTolerance = map[string]float64{
 	"suhu_kiri":  0.1,
 	"suhu_kanan": 0.1,
 	"suhu_bawah": 0.1,
-	"gas":        5,   // ppm, MQ-135 cukup berisik
+	"gas":        5,   // nilai ADC, MQ-135 cukup berisik
 	"berat":      2,   // gram
 	"peltier":    0.5, // 0/1
 	"fan":        0.5, // 0/1

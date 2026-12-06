@@ -266,7 +266,7 @@ func (s *Subscriber) handleSuhu(pid int, payload []byte) error {
 	return nil
 }
 
-// checkTemp: alert kalau suhu rata-rata terus di atas target + toleransi selama
+// checkTemp: alert kalau suhu rata-rata terus di atas batas suhu (temp_threshold_c) selama
 // tempAlertAfter (supaya pintu yang sebentar dibuka tidak memicu alert).
 // Alert ini milik box secara keseluruhan, jadi tidak terikat satu channel.
 func (s *Subscriber) checkTemp(pid int, now time.Time, avg float64) {
@@ -275,15 +275,11 @@ func (s *Subscriber) checkTemp(pid int, now time.Time, avg float64) {
 		st.tempHighSince = time.Time{}
 		return
 	}
-	target, ok := s.setting(pid, "target_temp")
+	limit, ok := s.setting(pid, "temp_threshold_c")
 	if !ok {
-		return
+		limit = 30
 	}
-	tol, ok := s.setting(pid, "temp_tolerance_c")
-	if !ok {
-		tol = 3
-	}
-	if avg <= target+tol {
+	if avg <= limit {
 		st.tempHighSince = time.Time{}
 		return
 	}

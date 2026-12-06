@@ -27,15 +27,13 @@ func (s *Subscriber) publish(topic string, retained bool, payload any) error {
 
 // PublishSettings mengirim pengaturan pendingin ke box dengan serial tertentu.
 // Retained, supaya box yang baru menyala langsung mendapat nilai terakhir.
-// Keputusan nyala/mati dihitung sendiri oleh box dari suhu, sedangkan kecepatan fan
-// diatur user (fan_speed). Aturan keamanan di firmware: Peltier tidak boleh menyala
-// kalau fan dinonaktifkan (sisi panas Peltier butuh didinginkan).
+// Yang dikirim hanya saklar Peltier dan fan. Aturan keamanan: Peltier tidak boleh
+// menyala kalau fan dinonaktifkan (sisi panas Peltier butuh didinginkan); backend juga
+// menolak mematikan fan selagi Peltier menyala.
 func (s *Subscriber) PublishSettings(serial string, st model.Settings) error {
 	return s.publish(fmt.Sprintf("%s/%s/cooling/set", topicRoot, serial), true, map[string]any{
-		"target_temp":     st.TargetTemp,
 		"peltier_enabled": st.PeltierEnabled,
 		"fan_enabled":     st.FanEnabled,
-		"fan_speed":       st.FanSpeed,
 	})
 }
 
@@ -61,19 +59,9 @@ func (s *Subscriber) SyncSettings() {
 	rows.Close()
 
 	for _, p := range list {
-		target, ok := s.setting(p.id, "target_temp")
-		if !ok {
-			continue
-		}
-		speed, ok := s.setting(p.id, "fan_speed")
-		if !ok {
-			speed = 70
-		}
 		st := model.Settings{
-			TargetTemp:     target,
 			PeltierEnabled: s.flag(p.id, "peltier_enabled"),
 			FanEnabled:     s.flag(p.id, "fan_enabled"),
-			FanSpeed:       speed,
 		}
 		if err := s.PublishSettings(p.serial, st); err != nil {
 			log.Printf("[mqtt] sync %s gagal: %v", p.serial, err)

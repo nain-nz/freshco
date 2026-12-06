@@ -23,19 +23,17 @@ func NewSettingService(db *sql.DB, pub CoolingPublisher) *SettingService {
 }
 
 type UpdateSettingsInput struct {
-	TargetTemp       *float64 `json:"target_temp"`
+	TempThresholdC   *float64 `json:"temp_threshold_c"`
 	GasThreshold     *float64 `json:"gas_threshold"`
 	WeightToleranceG *float64 `json:"weight_tolerance_g"`
-	TempToleranceC   *float64 `json:"temp_tolerance_c"`
 
 	AlertTempEnabled       *bool `json:"alert_temp_enabled"`
 	AlertGasEnabled        *bool `json:"alert_gas_enabled"`
 	AlertWeightDownEnabled *bool `json:"alert_weight_down_enabled"`
 	AlertWeightUpEnabled   *bool `json:"alert_weight_up_enabled"`
 
-	PeltierEnabled *bool    `json:"peltier_enabled"`
-	FanEnabled     *bool    `json:"fan_enabled"`
-	FanSpeed       *float64 `json:"fan_speed"`
+	PeltierEnabled *bool `json:"peltier_enabled"`
+	FanEnabled     *bool `json:"fan_enabled"`
 }
 
 type UpdateSettingsResult struct {
@@ -49,10 +47,10 @@ func (s *SettingService) Get(pid int) (model.Settings, error) {
 	if err != nil {
 		return model.Settings{}, err
 	}
-	st := model.Settings{TargetTemp: 8, GasThreshold: 400, WeightToleranceG: 50, TempToleranceC: 3,
+	st := model.Settings{TempThresholdC: 30, GasThreshold: 2600, WeightToleranceG: 50,
 		AlertTempEnabled: true, AlertGasEnabled: true,
 		AlertWeightDownEnabled: true, AlertWeightUpEnabled: true,
-		PeltierEnabled: true, FanEnabled: true, FanSpeed: 70}
+		PeltierEnabled: true, FanEnabled: true}
 	num := func(key string, dst *float64) {
 		if v, ok := m[key]; ok {
 			if f, err := strconv.ParseFloat(v, 64); err == nil {
@@ -60,11 +58,9 @@ func (s *SettingService) Get(pid int) (model.Settings, error) {
 			}
 		}
 	}
-	num(model.KeyTargetTemp, &st.TargetTemp)
+	num(model.KeyTempThresholdC, &st.TempThresholdC)
 	num(model.KeyGasThreshold, &st.GasThreshold)
 	num(model.KeyWeightToleranceG, &st.WeightToleranceG)
-	num(model.KeyTempToleranceC, &st.TempToleranceC)
-	num(model.KeyFanSpeed, &st.FanSpeed)
 	if v, ok := m[model.KeyPeltierEnabled]; ok {
 		st.PeltierEnabled = v != "false"
 	}
@@ -87,23 +83,17 @@ func (s *SettingService) Update(pid int, in UpdateSettingsInput) (*UpdateSetting
 	changes := map[string]string{}
 	fmtNum := func(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
 
-	if in.TargetTemp != nil {
-		if *in.TargetTemp < 0 || *in.TargetTemp > 30 {
-			return nil, NewValidationError("target_temp harus antara 0 dan 30")
+	if in.TempThresholdC != nil {
+		if *in.TempThresholdC < 1 || *in.TempThresholdC > 60 {
+			return nil, NewValidationError("temp_threshold_c harus antara 1 dan 60")
 		}
-		changes[model.KeyTargetTemp] = fmtNum(*in.TargetTemp)
+		changes[model.KeyTempThresholdC] = fmtNum(*in.TempThresholdC)
 	}
 	if in.GasThreshold != nil {
-		if *in.GasThreshold <= 0 {
-			return nil, NewValidationError("gas_threshold harus lebih dari 0")
+		if *in.GasThreshold <= 0 || *in.GasThreshold > 4095 {
+			return nil, NewValidationError("gas_threshold (ADC) harus antara 1 dan 4095")
 		}
 		changes[model.KeyGasThreshold] = fmtNum(*in.GasThreshold)
-	}
-	if in.TempToleranceC != nil {
-		if *in.TempToleranceC < 0 || *in.TempToleranceC > 30 {
-			return nil, NewValidationError("temp_tolerance_c harus antara 0 dan 30")
-		}
-		changes[model.KeyTempToleranceC] = fmtNum(*in.TempToleranceC)
 	}
 	for _, f := range []struct {
 		val *bool
@@ -130,14 +120,21 @@ func (s *SettingService) Update(pid int, in UpdateSettingsInput) (*UpdateSetting
 	if in.FanEnabled != nil {
 		changes[model.KeyFanEnabled] = strconv.FormatBool(*in.FanEnabled)
 	}
-	if in.FanSpeed != nil {
-		if *in.FanSpeed < 10 || *in.FanSpeed > 100 {
-			return nil, NewValidationError("fan_speed harus antara 10 dan 100")
-		}
-		changes[model.KeyFanSpeed] = fmtNum(*in.FanSpeed)
-	}
 	if len(changes) == 0 {
 		return nil, NewValidationError("tidak ada pengaturan yang diubah")
+	}
+
+	// Fan hanya boleh dimatikan kalau Peltier sudah (atau sekaligus) dimatikan.
+	if in.FanEnabled != nil && !*in.FanEnabled {
+		peltierOn := true
+		if in.PeltierEnabled != nil {
+			peltierOn = *in.PeltierEnabled
+		} else if cur, err := s.Get(pid); err == nil {
+			peltierOn = cur.PeltierEnabled
+		}
+		if peltierOn {
+			return nil, NewValidationError("matikan Peltier dulu sebelum mematikan fan")
+		}
 	}
 
 	if err := s.setMany(pid, changes); err != nil {
@@ -149,9 +146,8 @@ func (s *SettingService) Update(pid int, in UpdateSettingsInput) (*UpdateSetting
 	}
 
 	synced := true
-	// gas dan berat hanya dipakai backend; sisanya perlu diketahui box
-	if in.TargetTemp != nil || in.PeltierEnabled != nil || in.FanEnabled != nil ||
-		in.FanSpeed != nil {
+	// batas suhu, gas, dan berat hanya dipakai backend; box hanya perlu tahu Peltier dan fan
+	if in.PeltierEnabled != nil || in.FanEnabled != nil {
 		if err := s.publish(pid, cur); err != nil {
 			log.Printf("[setting] gagal kirim ke box: %v", err)
 			synced = false

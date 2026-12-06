@@ -223,7 +223,7 @@ func TestFlow(t *testing.T) {
 	if method != "cash" || !confirmedBy.Valid {
 		t.Fatalf("method=%q confirmed_by=%v", method, confirmedBy)
 	}
-	st, body = e.call("PUT", P+"/settings", a, map[string]any{"target_temp": 6})
+	st, body = e.call("PUT", P+"/settings", a, map[string]any{"peltier_enabled": false})
 	e.want(200, st, body, "owner boleh mengubah pengaturan")
 	if len(pub.serials) == 0 || pub.serials[len(pub.serials)-1] != serial {
 		t.Fatalf("pengaturan harus dikirim ke serial %s, dapat %v", serial, pub.serials)
