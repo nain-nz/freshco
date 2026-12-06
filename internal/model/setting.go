@@ -33,9 +33,9 @@ type Settings struct {
 
 // DefaultSettings = isi tabel settings untuk setiap produk baru.
 var DefaultSettings = [][2]string{
-	{KeyTempThresholdC, "30"},
-	{KeyGasThreshold, "2600"},
-	{KeyWeightToleranceG, "50"},
+	{KeyTempThresholdC, "35"},
+	{KeyGasThreshold, "1000"},
+	{KeyWeightToleranceG, "1000"},
 	{KeyAlertTempEnabled, "true"},
 	{KeyAlertGasEnabled, "true"},
 	{KeyAlertWeightDownOn, "true"},
